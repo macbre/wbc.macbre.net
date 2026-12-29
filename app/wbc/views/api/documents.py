@@ -23,14 +23,14 @@ class Document(MethodView):
         # handle text format
         txt_requested = request.path.endswith('.txt')
         if txt_requested:
-            resp = make_response(document['content'])
+            resp = make_response(document.clean_content)
             resp.headers['Content-Type'] = 'text/plain; charset=utf-8'
             return resp
 
         return jsonify({
             'id': int(document['id']),
             'name': document['chapter'],
-            'content': document['content'],
+            'content': document.clean_content,
             'read_time': document['read_time'],
             'issue': {
                 'id': int(document['issue_id']),

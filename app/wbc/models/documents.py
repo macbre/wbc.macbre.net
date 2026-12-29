@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 import re
 import unicodedata
+from functools import cached_property
+from itertools import groupby
 
 try:
     from html import escape  # Python 3.x
@@ -21,6 +23,38 @@ def remove_accents(input_str):
     nfkd_form = unicodedata.normalize('NFKD', input_str)
     only_ascii = nfkd_form.encode('ASCII', 'ignore')
     return only_ascii.decode('utf-8')
+
+
+def _looks_like_ocr_noise(line):
+    # Keep words, dates and page numbers even on punctuation-heavy lines.
+    if re.search(r'\w{3}', line):
+        return False
+
+    chars = ''.join(line.split())
+    return sum(c.isalnum() for c in chars) * 3 <= len(chars)
+
+
+def _remove_ocr_art(text):
+    """Drop blocks of symbols produced when OCR reads an illustration as text (#20)."""
+    lines = text.splitlines(keepends=True)
+    nonempty = (i for i, line in enumerate(lines) if line.strip())
+
+    # Blank lines can occur inside a block. Keep all spacing outside it intact.
+    for noisy, group in groupby(nonempty, key=lambda i: _looks_like_ocr_noise(lines[i])):
+        if not noisy:
+            continue
+
+        block = list(group)
+        if len(block) < 3:
+            continue
+
+        # Leave short fragments and repeated typographical separators alone.
+        marks = [c for i in block for c in lines[i] if not c.isspace() and not c.isalnum()]
+        if len(marks) >= 20 and len(set(marks)) >= 4:
+            for i in range(block[0], block[-1] + 1):
+                lines[i] = ''
+
+    return ''.join(lines)
 
 
 class DocumentModel(Model):
@@ -77,12 +111,17 @@ class DocumentModel(Model):
         """
         return self['read_time']
 
+    @cached_property
+    def clean_content(self):
+        """Text shared by the API and the HTML view, including the original title."""
+        return _remove_ocr_art(self['content'])
+
     def _get_content(self):
         """
         :rtype: str
         """
         title = self['chapter']
-        content = self['content']
+        content = self.clean_content
 
         # remove repeated title in the content
         if content.startswith(title):
